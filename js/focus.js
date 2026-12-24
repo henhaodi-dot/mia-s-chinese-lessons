@@ -80,19 +80,54 @@ export function seedFocusCharacters(progress, order, todayStr) {
   return planted;
 }
 
+// For each focus character, the "added" date of the newest batch that lists
+// it (batches are newest first, so the first one seen wins).
+export function focusAddedDates(focusData) {
+  const dates = {};
+  for (const batch of focusData?.batches || []) {
+    for (const char of Array.from(batch.chars || "")) {
+      if (!(char in dates)) dates[char] = batch.added || "";
+    }
+  }
+  return dates;
+}
+
+// A school lesson can list a character she already wrote here in an older
+// batch (第5课 needs 八 and 九, both written back in the first batch). That
+// lesson still wants it written, so a "written" mark older than the newest
+// batch listing the character is cleared: the character rejoins the
+// first-pass queue and gets one fresh trace-then-write. It clears once:
+// after she writes it again the mark is dated on/after the batch.
+// A batch dated after today (a parent's clock or timezone ahead of the
+// tablet's) is ignored until that day, or a character written "today" would
+// still look older than its batch and be cleared again at every start.
+// Returns the characters cleared.
+export function refreshFocusForNewBatches(progress, addedDates, todayStr) {
+  const written = focusState(progress).written;
+  const cleared = [];
+  for (const [char, added] of Object.entries(addedDates)) {
+    if (written[char] && added && added <= todayStr && written[char] < added) {
+      delete written[char];
+      cleared.push(char);
+    }
+  }
+  return cleared;
+}
+
 // Called once at app start with the current focus.json: plants any new focus
 // characters and records whether focus mode is on. The flag is what makes
 // scheduler.pickTodaysNewCharacters stand down (one gate for the character
 // room, the garden panda, and Parent Corner alike); it's re-derived from the
 // data file on every start, so an emptied list turns rank-order new
 // characters back on by itself. Returns true if progress changed.
-export function applyFocusMode(progress, order, todayStr) {
+export function applyFocusMode(progress, order, todayStr, addedDates = {}) {
   const focus = focusState(progress);
   const active = isFocusActive(order);
   const changed = focus.active !== active;
   focus.active = active;
+  const cleared = active ? refreshFocusForNewBatches(progress, addedDates, todayStr) : [];
   const planted = active ? seedFocusCharacters(progress, order, todayStr) : [];
-  return changed || planted.length > 0;
+  return changed || cleared.length > 0 || planted.length > 0;
 }
 
 // How much a written focus character needs another look, for the days the
@@ -158,4 +193,36 @@ export function splitFocusPicks(entries, focusSet, count, pickFrom) {
     fromFocus.push(...pickFrom(leftover, Math.min(shortfall, leftover.length)));
   }
   return [...fromFocus, ...fromOther];
+}
+
+// ---------- 跟我说短句: which phrase groups to practise this visit ----------
+//
+// `groups` are the recorded phrase groups in focus.json order
+// ([{ key, lesson, lines }]), and focus.json lists the newest lesson first,
+// like the batches. Without a nudge, a plain least-recently-used rotation
+// treats this week's lesson the same as every older one, so with ~50 groups
+// the new lesson's lines would come round only every few weeks. So the
+// newest lesson that has any recording (the first group's lesson; if the
+// parent hasn't recorded the newest lesson yet, the next one down counts)
+// always gets the first slot, and the rest of the visit rotates through
+// everything else by staleness. With the usual 2–4-line groups and a
+// 4-line visit that's about half of each visit from the newest lesson.
+//
+// `recentKeys` is oldest → newest practised; a key not in it has never been
+// practised (indexOf -1) and so sorts first. `shuffleFn` breaks ties between
+// equally stale groups (injected so tests can make it deterministic).
+export function pickPhraseGroups(groups, recentKeys, lineTarget, shuffleFn = (list) => [...list]) {
+  if (groups.length === 0) return [];
+  const byStaleness = (list) => shuffleFn(list).sort((a, b) => recentKeys.indexOf(a.key) - recentKeys.indexOf(b.key));
+  const newestLesson = groups[0].lesson;
+  const [lead] = byStaleness(groups.filter((g) => g.lesson === newestLesson));
+  const ordered = [lead, ...byStaleness(groups.filter((g) => g !== lead))];
+  const chosen = [];
+  let lines = 0;
+  for (const group of ordered) {
+    if (lines >= lineTarget) break;
+    chosen.push(group);
+    lines += group.lines.length;
+  }
+  return chosen;
 }

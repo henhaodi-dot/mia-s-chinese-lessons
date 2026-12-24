@@ -272,6 +272,27 @@ async function renderFocusStatus(progress, charMap) {
 // ---------- 家长录音 (phrase model recordings) ----------
 
 let recordingPhraseId = null; // the phrase currently being recorded, if any
+// Which lesson sections are expanded. Kept across re-renders (every record
+// or delete redraws the list) so the section you're working through doesn't
+// snap shut after each line. null = not yet chosen: open the newest lesson.
+let openPhraseLessons = null;
+
+// Groups consecutive phrase groups by their "lesson" label, keeping file
+// order (newest lesson first). Each group keeps its index into `groups`,
+// which the buttons use to find their line.
+function phraseLessons(groups) {
+  const lessons = [];
+  groups.forEach((group, gi) => {
+    const name = group.lesson || "短句";
+    let lesson = lessons[lessons.length - 1];
+    if (!lesson || lesson.name !== name) {
+      lesson = { name, groups: [] };
+      lessons.push(lesson);
+    }
+    lesson.groups.push({ group, gi });
+  });
+  return lessons;
+}
 
 async function renderPhraseRecorder() {
   const container = document.getElementById("phrase-recorder");
@@ -283,38 +304,59 @@ async function renderPhraseRecorder() {
   }
   const clips = new Map((await getAllParentClips()).map((clip) => [clip.id, clip]));
   // A line shared by two rhymes (一二三) is one recording, counted once.
-  const uniqueLines = [...new Set(groups.flatMap((g) => g.lines || []))];
-  const recordedCount = uniqueLines.filter((t) => clips.has(phraseClipId(t))).length;
-  const totalCount = uniqueLines.length;
+  const countRecorded = (lineList) => {
+    const unique = [...new Set(lineList)];
+    return { done: unique.filter((t) => clips.has(phraseClipId(t))).length, total: unique.length };
+  };
+  const overall = countRecorded(groups.flatMap((g) => g.lines || []));
+  const lessons = phraseLessons(groups);
+  if (!openPhraseLessons) openPhraseLessons = new Set([lessons[0].name]);
+
+  const rowHtml = (text, gi, li) => {
+    const id = phraseClipId(text);
+    const has = clips.has(id);
+    const busy = recordingPhraseId === id;
+    return `
+      <div class="phrase-row">
+        <span class="phrase-status">${has ? "✅" : "⚪"}</span>
+        <span class="phrase-text">${text}</span>
+        <button type="button" class="icon-button phrase-btn" data-act="rec" data-g="${gi}" data-l="${li}"
+          ${recordingPhraseId && !busy ? "disabled" : ""}>${busy ? "⏹ 停止" : "🎤"}</button>
+        <button type="button" class="icon-button phrase-btn" data-act="play" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>▶️</button>
+        <button type="button" class="icon-button phrase-btn" data-act="del" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>🗑️</button>
+      </div>
+    `;
+  };
 
   container.innerHTML = `
-    <p class="parent-hint">已录 ${recordedCount} / ${totalCount} 句</p>
-    ${groups
-      .map(
-        (group, gi) => `
-          <div class="phrase-group">
-            ${(group.lines || [])
-              .map((text, li) => {
-                const id = phraseClipId(text);
-                const has = clips.has(id);
-                const busy = recordingPhraseId === id;
-                return `
-                  <div class="phrase-row">
-                    <span class="phrase-status">${has ? "✅" : "⚪"}</span>
-                    <span class="phrase-text">${text}</span>
-                    <button type="button" class="icon-button phrase-btn" data-act="rec" data-g="${gi}" data-l="${li}"
-                      ${recordingPhraseId && !busy ? "disabled" : ""}>${busy ? "⏹ 停止" : "🎤"}</button>
-                    <button type="button" class="icon-button phrase-btn" data-act="play" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>▶️</button>
-                    <button type="button" class="icon-button phrase-btn" data-act="del" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>🗑️</button>
+    <p class="parent-hint">已录 ${overall.done} / ${overall.total} 句（同一句只要录一次）</p>
+    ${lessons
+      .map((lesson) => {
+        const count = countRecorded(lesson.groups.flatMap(({ group }) => group.lines || []));
+        return `
+          <details class="phrase-lesson" data-lesson="${lesson.name}" ${openPhraseLessons.has(lesson.name) ? "open" : ""}>
+            <summary class="phrase-lesson-title">${lesson.name}　<span class="phrase-lesson-count">${count.done} / ${count.total}</span></summary>
+            ${lesson.groups
+              .map(
+                ({ group, gi }) => `
+                  <div class="phrase-group">
+                    ${(group.lines || []).map((text, li) => rowHtml(text, gi, li)).join("")}
                   </div>
-                `;
-              })
+                `
+              )
               .join("")}
-          </div>
-        `
-      )
+          </details>
+        `;
+      })
       .join("")}
   `;
+
+  container.querySelectorAll(".phrase-lesson").forEach((section) => {
+    section.addEventListener("toggle", () => {
+      if (section.open) openPhraseLessons.add(section.dataset.lesson);
+      else openPhraseLessons.delete(section.dataset.lesson);
+    });
+  });
 
   container.querySelectorAll(".phrase-btn").forEach((btn) => {
     const text = groups[Number(btn.dataset.g)].lines[Number(btn.dataset.l)];

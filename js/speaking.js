@@ -22,7 +22,7 @@ import { isResting } from "./rest.js";
 import { isRecordingSupported, ensureMicPermission, recordWithUI, playBlob } from "./recorder.js";
 import { saveRecording, getAllParentClips, phraseClipId } from "./recordings.js";
 import { loadDialogues, loadFocus } from "./data.js";
-import { focusOrder, splitFocusPicks } from "./focus.js";
+import { focusOrder, splitFocusPicks, pickPhraseGroups } from "./focus.js";
 import { getAllStories, warmStoriesCache } from "./stories.js";
 import { runVoiceGallery } from "./voiceGallery.js";
 import { RunAborted, enterScreen, leaveScreen, sleep, waitForTap, waitForClick, waitForAnyClick, untilAborted, onAbortOfCurrentRun } from "./nav.js";
@@ -230,6 +230,7 @@ async function loadRecordedPhraseGroups(focusData) {
   return (focusData.phrases || [])
     .map((group) => ({
       key: (group.lines || []).join("/"),
+      lesson: group.lesson,
       lines: (group.lines || [])
         .map((text) => ({ text, clip: clips.get(phraseClipId(text)) }))
         .filter((line) => line.clip && line.clip.blob),
@@ -237,31 +238,24 @@ async function loadRecordedPhraseGroups(focusData) {
     .filter((group) => group.lines.length > 0);
 }
 
-// Least-recently-practised groups first, so every group comes round.
-function pickPhraseGroups(progress, groups, lineTarget) {
-  const recent = progress.speaking?.recentPhraseGroups || [];
-  const ordered = shuffle(groups).sort((a, b) => recent.indexOf(a.key) - recent.indexOf(b.key));
-  const chosen = [];
-  let lines = 0;
-  for (const group of ordered) {
-    if (lines >= lineTarget) break;
-    chosen.push(group);
-    lines += group.lines.length;
-  }
-  return chosen;
-}
+// How many practised group keys to remember. Must stay above the number of
+// phrase groups (~50 after lessons 3–5): a key that falls off the end looks
+// "never practised" again and jumps the queue, so a cap below the group
+// count would keep replaying the same few groups.
+const RECENT_PHRASE_GROUPS_CAP = 200;
 
 function rememberPhraseGroup(progress, key) {
   if (!progress.speaking) progress.speaking = {};
   const recent = (progress.speaking.recentPhraseGroups || []).filter((k) => k !== key);
   recent.push(key);
-  progress.speaking.recentPhraseGroups = recent.slice(-40);
+  progress.speaking.recentPhraseGroups = recent.slice(-RECENT_PHRASE_GROUPS_CAP);
   saveProgress(progress);
 }
 
 function makeRunEchoPhrases(groups) {
   return async function runEchoPhrases(container, stream, progress, charMap) {
-    const chosen = pickPhraseGroups(progress, groups, A0_LINE_TARGET);
+    // Newest lesson leads, the rest rotates by staleness (see focus.js).
+    const chosen = pickPhraseGroups(groups, progress.speaking?.recentPhraseGroups || [], A0_LINE_TARGET, shuffle);
     if (chosen.length === 0) return 0;
     await playLine("echoSentenceIntro");
     let n = 0;

@@ -1541,6 +1541,24 @@ button {
 }
 
 /* 家长录音 phrase recorder */
+/* one collapsible section per lesson (第5课 …), newest open by default */
+.phrase-lesson {
+  margin: 8px 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 12px;
+  padding: 4px 12px;
+}
+.phrase-lesson-title {
+  font-size: 20px;
+  font-weight: bold;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.phrase-lesson-count {
+  font-weight: normal;
+  font-size: 16px;
+  opacity: 0.7;
+}
 .phrase-group {
   padding: 6px 0;
   border-bottom: 1px dashed rgba(0, 0, 0, 0.1);
