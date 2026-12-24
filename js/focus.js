@@ -212,17 +212,29 @@ export function splitFocusPicks(entries, focusSet, count, pickFrom) {
 // practised (indexOf -1) and so sorts first. `shuffleFn` breaks ties between
 // equally stale groups (injected so tests can make it deterministic).
 export function pickPhraseGroups(groups, recentKeys, lineTarget, shuffleFn = (list) => [...list]) {
-  if (groups.length === 0) return [];
+  return pickNewestLessonFirst(groups, recentKeys, lineTarget, (g) => g.lines.length, shuffleFn);
+}
+
+// 你来回答: the same rule for questions ([{ key, lesson, … }] in focus.json
+// order, only the ones with a recorded question), counted one per question.
+export function pickQuestions(questions, recentKeys, count, shuffleFn = (list) => [...list]) {
+  return pickNewestLessonFirst(questions, recentKeys, count, () => 1, shuffleFn);
+}
+
+// Shared by both: the stalest item of the first item's lesson leads, then
+// everything else by staleness, until `sizeOf` adds up to `target`.
+function pickNewestLessonFirst(items, recentKeys, target, sizeOf, shuffleFn) {
+  if (items.length === 0) return [];
   const byStaleness = (list) => shuffleFn(list).sort((a, b) => recentKeys.indexOf(a.key) - recentKeys.indexOf(b.key));
-  const newestLesson = groups[0].lesson;
-  const [lead] = byStaleness(groups.filter((g) => g.lesson === newestLesson));
-  const ordered = [lead, ...byStaleness(groups.filter((g) => g !== lead))];
+  const newestLesson = items[0].lesson;
+  const [lead] = byStaleness(items.filter((item) => item.lesson === newestLesson));
+  const ordered = [lead, ...byStaleness(items.filter((item) => item !== lead))];
   const chosen = [];
-  let lines = 0;
-  for (const group of ordered) {
-    if (lines >= lineTarget) break;
-    chosen.push(group);
-    lines += group.lines.length;
+  let size = 0;
+  for (const item of ordered) {
+    if (size >= target) break;
+    chosen.push(item);
+    size += sizeOf(item);
   }
   return chosen;
 }

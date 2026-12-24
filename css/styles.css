@@ -1573,6 +1573,14 @@ button {
   flex: 1;
   font-size: 22px;
 }
+/* 问 / 答 tag in front of a 你来回答 row */
+.phrase-label {
+  font-size: 15px;
+  font-weight: bold;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(126, 87, 194, 0.15);
+}
 .phrase-btn {
   font-size: 16px;
   min-width: 44px;

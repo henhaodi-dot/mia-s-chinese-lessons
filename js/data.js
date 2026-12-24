@@ -46,9 +46,9 @@ export async function loadFocus() {
   if (!focusCache) {
     try {
       const res = await fetch("./data/focus.json");
-      focusCache = res.ok ? await res.json() : { batches: [], phrases: [] };
+      focusCache = res.ok ? await res.json() : { batches: [], phrases: [], questions: [] };
     } catch {
-      focusCache = { batches: [], phrases: [] };
+      focusCache = { batches: [], phrases: [], questions: [] };
     }
   }
   return focusCache;

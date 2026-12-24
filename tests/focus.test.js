@@ -13,6 +13,7 @@ import {
   focusAddedDates,
   applyFocusMode,
   pickPhraseGroups,
+  pickQuestions,
   FOCUS_SEED_BOX,
 } from "../js/focus.js";
 
@@ -239,6 +240,24 @@ test("phrases: groups without a lesson label rotate by staleness alone", () => {
 
 test("phrases: no recorded groups → nothing to practise", () => {
   eq(pickPhraseGroups([], [], 4), []);
+});
+
+// ---------- 你来回答: same rule, one per question ----------
+
+test("questions: newest lesson leads, then the stalest of the rest", () => {
+  const qs = [
+    { key: "你在哪里？", lesson: "第5课" },
+    { key: "你几岁？", lesson: "第5课" },
+    { key: "你好吗？", lesson: "第4课" },
+    { key: "你叫什么名字？", lesson: "第3课" },
+  ];
+  // 第5课 practised recently, older lessons never: 第5课 still leads.
+  const chosen = pickQuestions(qs, ["你在哪里？", "你几岁？"], 2);
+  eq(chosen.map((q) => q.key), ["你在哪里？", "你好吗？"]);
+});
+
+test("questions: only one recorded → just that one", () => {
+  eq(pickQuestions([{ key: "你几岁？", lesson: "第5课" }], [], 2).map((q) => q.key), ["你几岁？"]);
 });
 
 export function runAll() {
