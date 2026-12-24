@@ -4,7 +4,7 @@
 // — aborts it when the tablet's back button or a room's 🏠 button is used.
 
 import { loadCharacterMap, loadFocus } from "./data.js";
-import { applyFocusMode, focusOrder } from "./focus.js";
+import { applyFocusMode, focusOrder, focusAddedDates } from "./focus.js";
 import { loadProgress, saveProgress, todayLocalDateString } from "./progress.js";
 import { growthStageFor, isDue } from "./scheduler.js";
 import { unlockAudio, stopAudio } from "./audio.js";
@@ -255,7 +255,7 @@ async function main() {
   // 重点字: plant this week's school characters (and switch the rank-order
   // daily new characters off) before the garden first renders.
   const focusData = await loadFocus();
-  if (applyFocusMode(progress, focusOrder(focusData, charMap), todayLocalDateString())) {
+  if (applyFocusMode(progress, focusOrder(focusData, charMap), todayLocalDateString(), focusAddedDates(focusData))) {
     saveProgress(progress);
   }
 

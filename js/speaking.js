@@ -9,6 +9,8 @@
 //   A3 熊猫问你     mini-dialogue    (meaty, conversation)
 //   A4 讲故事       retell a line    (meaty)
 //   A5 大声说       say it loud      (energy break — no recording, volume fun)
+//   A0 跟我说短句   parent-recorded phrase echoes (重点字 lessons)
+//   A6 你来回答     parent-recorded questions she answers in her own words
 //
 // A visit picks 3–4 of these (a warm-up first, a meaty one in the middle,
 // A5 as an optional break), then ends on a voice-collection summary.
@@ -20,9 +22,9 @@ import { todayLocalDateString, daysBetweenLocalDateStrings, saveProgress } from 
 import { isDue } from "./scheduler.js";
 import { isResting } from "./rest.js";
 import { isRecordingSupported, ensureMicPermission, recordWithUI, playBlob } from "./recorder.js";
-import { saveRecording, getAllParentClips, phraseClipId } from "./recordings.js";
+import { saveRecording, getAllParentClips, phraseClipId, questionClipId, answerClipId } from "./recordings.js";
 import { loadDialogues, loadFocus } from "./data.js";
-import { focusOrder, splitFocusPicks } from "./focus.js";
+import { focusOrder, splitFocusPicks, pickPhraseGroups, pickQuestions } from "./focus.js";
 import { getAllStories, warmStoriesCache } from "./stories.js";
 import { runVoiceGallery } from "./voiceGallery.js";
 import { RunAborted, enterScreen, leaveScreen, sleep, waitForTap, waitForClick, waitForAnyClick, untilAborted, onAbortOfCurrentRun } from "./nav.js";
@@ -230,6 +232,7 @@ async function loadRecordedPhraseGroups(focusData) {
   return (focusData.phrases || [])
     .map((group) => ({
       key: (group.lines || []).join("/"),
+      lesson: group.lesson,
       lines: (group.lines || [])
         .map((text) => ({ text, clip: clips.get(phraseClipId(text)) }))
         .filter((line) => line.clip && line.clip.blob),
@@ -237,31 +240,24 @@ async function loadRecordedPhraseGroups(focusData) {
     .filter((group) => group.lines.length > 0);
 }
 
-// Least-recently-practised groups first, so every group comes round.
-function pickPhraseGroups(progress, groups, lineTarget) {
-  const recent = progress.speaking?.recentPhraseGroups || [];
-  const ordered = shuffle(groups).sort((a, b) => recent.indexOf(a.key) - recent.indexOf(b.key));
-  const chosen = [];
-  let lines = 0;
-  for (const group of ordered) {
-    if (lines >= lineTarget) break;
-    chosen.push(group);
-    lines += group.lines.length;
-  }
-  return chosen;
-}
+// How many practised group keys to remember. Must stay above the number of
+// phrase groups (~50 after lessons 3–5): a key that falls off the end looks
+// "never practised" again and jumps the queue, so a cap below the group
+// count would keep replaying the same few groups.
+const RECENT_PHRASE_GROUPS_CAP = 200;
 
 function rememberPhraseGroup(progress, key) {
   if (!progress.speaking) progress.speaking = {};
   const recent = (progress.speaking.recentPhraseGroups || []).filter((k) => k !== key);
   recent.push(key);
-  progress.speaking.recentPhraseGroups = recent.slice(-40);
+  progress.speaking.recentPhraseGroups = recent.slice(-RECENT_PHRASE_GROUPS_CAP);
   saveProgress(progress);
 }
 
 function makeRunEchoPhrases(groups) {
   return async function runEchoPhrases(container, stream, progress, charMap) {
-    const chosen = pickPhraseGroups(progress, groups, A0_LINE_TARGET);
+    // Newest lesson leads, the rest rotates by staleness (see focus.js).
+    const chosen = pickPhraseGroups(groups, progress.speaking?.recentPhraseGroups || [], A0_LINE_TARGET, shuffle);
     if (chosen.length === 0) return 0;
     await playLine("echoSentenceIntro");
     let n = 0;
@@ -276,6 +272,113 @@ function makeRunEchoPhrases(groups) {
         });
       }
       rememberPhraseGroup(progress, group.key);
+    }
+    return n;
+  };
+}
+
+// ---------- A6 你来回答 (answer in her own words) ----------
+//
+// The school lessons are full of questions about herself (你叫什么名字？
+// 你几岁？你在哪里？). Echoing the textbook's answers would have her say
+// "我七岁" whatever her age, and A3's answer cards make her choose rather
+// than produce. So here a parent's recorded question plays, she answers
+// however she likes, and only then does the parent's model answer play
+// (recorded on the tablet, never in the repo: it's her real age, birthday).
+// Answering first is the point: the model is a safety net, not a script.
+// If she stayed silent, the model is followed by one more go ("你也来说一说")
+// so the round still ends with her voice, never with a stuck silence.
+
+const A6_QUESTION_COUNT = 2;
+
+// [{ key, lesson, q, question: clip, answer: clip | undefined }], focus.json
+// order, only questions whose question clip is recorded (the model answer is
+// optional: without it she just answers and hears herself).
+async function loadRecordedQuestions(focusData) {
+  const clips = new Map((await getAllParentClips()).map((clip) => [clip.id, clip]));
+  const hasBlob = (clip) => clip && clip.blob && clip.blob.size > 0;
+  return (focusData.questions || [])
+    .map((item) => ({
+      key: item.q,
+      lesson: item.lesson,
+      q: item.q,
+      question: clips.get(questionClipId(item.q)),
+      answer: clips.get(answerClipId(item.q)),
+    }))
+    .filter((item) => hasBlob(item.question))
+    .map((item) => ({ ...item, answer: hasBlob(item.answer) ? item.answer : undefined }));
+}
+
+function rememberQuestion(progress, key) {
+  if (!progress.speaking) progress.speaking = {};
+  const recent = (progress.speaking.recentQuestions || []).filter((k) => k !== key);
+  recent.push(key);
+  progress.speaking.recentQuestions = recent.slice(-RECENT_PHRASE_GROUPS_CAP);
+  saveProgress(progress);
+}
+
+async function answerOnce(container, stream, item) {
+  container.replaceChildren(
+    el(`
+      <div class="session-content">
+        <div class="speaking-modeler">💬</div>
+        <div class="dialogue-question">${item.q}</div>
+      </div>
+    `)
+  );
+  await playBlob(item.question.blob);
+  await playLine("qaYourTurn");
+  let take = await recordWithUI(container, stream);
+
+  if (item.answer) {
+    container.replaceChildren(
+      el(`
+        <div class="session-content">
+          <div class="speaking-modeler">💬</div>
+          <div class="dialogue-question-small">${item.q}</div>
+        </div>
+      `)
+    );
+    await playLine("qaModel");
+    await playBlob(item.answer.blob);
+    if (!take.hadSpeech) {
+      await playLine("qaTryToo");
+      take = await recordWithUI(container, stream);
+    }
+  } else if (!take.hadSpeech) {
+    await playLine("echoRetry");
+    take = await recordWithUI(container, stream);
+  }
+
+  await playLine("listenToYourself");
+  await playBlob(take.blob);
+
+  await untilAborted(saveRecording({
+    id: `qa_${item.q}`,
+    blob: take.blob,
+    durationMs: take.durationMs,
+    rms: take.rms,
+    createdAt: Date.now(),
+    char: null,
+    kind: "answer",
+    text: item.q,
+  }));
+
+  // 💬 replays how a grown-up answered (or, with no model, the question).
+  const replay = item.answer || item.question;
+  await showCompare(container, () => playBlob(replay.blob), take.blob);
+  return 1;
+}
+
+function makeRunAnswerQuestions(questions) {
+  return async function runAnswerQuestions(container, stream, progress) {
+    const chosen = pickQuestions(questions, progress.speaking?.recentQuestions || [], A6_QUESTION_COUNT, shuffle);
+    if (chosen.length === 0) return 0;
+    await playLine("qaIntro");
+    let n = 0;
+    for (const item of chosen) {
+      n += await answerOnce(container, stream, item);
+      rememberQuestion(progress, item.key);
     }
     return n;
   };
@@ -503,8 +606,9 @@ async function runSayItLoud(container, stream, progress, charMap) {
 
 // With recorded phrases available, the phrase echoes open the visit — they
 // are the current focus — and the rest of the visit is one activity shorter
-// so the total length stays about the same.
-function buildVisit(phraseGroups = []) {
+// so the total length stays about the same. Recorded questions likewise take
+// the meaty slot (A6 is the most conversation-like activity there is).
+function buildVisit(phraseGroups = [], questions = []) {
   const warmups = shuffle([runEchoWords, runEchoSentences]);
   const meaty = shuffle([runDialogues, runStoryRetell]);
   const order = [warmups[0], meaty[0]];
@@ -515,8 +619,9 @@ function buildVisit(phraseGroups = []) {
   } else {
     order.push(Math.random() < 0.5 ? warmups[1] : meaty[1]);
   }
-  if (phraseGroups.length === 0) return order;
-  return [makeRunEchoPhrases(phraseGroups), ...order.slice(1)];
+  if (phraseGroups.length > 0) order[0] = makeRunEchoPhrases(phraseGroups);
+  if (questions.length > 0) order[1] = makeRunAnswerQuestions(questions);
+  return order;
 }
 
 // ---------- room shell ----------
@@ -595,9 +700,10 @@ export async function runSpeakingRoom(progress, charMap) {
     const focusData = await untilAborted(loadFocus());
     visitFocusSet = new Set(focusOrder(focusData, charMap));
     const phraseGroups = await untilAborted(loadRecordedPhraseGroups(focusData));
+    const questions = await untilAborted(loadRecordedQuestions(focusData));
 
     let recorded = 0;
-    for (const activity of buildVisit(phraseGroups)) {
+    for (const activity of buildVisit(phraseGroups, questions)) {
       recorded += await activity(container, stream, progress, charMap);
     }
     await showSummary(container, recorded);

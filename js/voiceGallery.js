@@ -7,7 +7,7 @@
 
 import { playLine } from "./audio.js";
 import { playBlob } from "./recorder.js";
-import { getAllRecordings, getParentClip, recordingScore } from "./recordings.js";
+import { getAllRecordings, getParentClip, recordingScore, questionClipId } from "./recordings.js";
 import { untilAborted, waitForClick } from "./nav.js";
 
 // Above this "loud + long enough" score, a clip gets the gold border.
@@ -36,7 +36,7 @@ function miniWaveformBars(rec) {
 }
 
 function tileLabel(rec) {
-  if (rec.kind === "sentence" || rec.kind === "storyline" || rec.kind === "phrase") {
+  if (rec.kind === "sentence" || rec.kind === "storyline" || rec.kind === "phrase" || rec.kind === "answer") {
     const first = (rec.text || "").slice(0, 6);
     return first + ((rec.text || "").length > 6 ? "…" : "");
   }
@@ -51,6 +51,17 @@ let playSeq = 0;
 
 async function playHersModelHers(rec) {
   const mine = ++playSeq;
+  if (rec.kind === "answer") {
+    // A 你来回答 answer is half of a conversation, so it plays as one: the
+    // parent's question, then her answer. (Her answer is in her own words,
+    // so there's no model to compare it against.)
+    const question = await getParentClip(questionClipId(rec.text));
+    if (mine !== playSeq) return;
+    if (question) await playBlob(question.blob);
+    if (mine !== playSeq) return;
+    await playBlob(rec.blob);
+    return;
+  }
   await playBlob(rec.blob);
   if (mine !== playSeq) return;
   if (rec.kind === "phrase") {

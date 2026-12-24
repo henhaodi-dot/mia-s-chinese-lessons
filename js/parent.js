@@ -13,7 +13,7 @@ import { restingCharacters, wake } from "./rest.js";
 import { loadFocus } from "./data.js";
 import { focusOrder, pickTodaysFocus } from "./focus.js";
 import { recordParentClip, finishParentClip, playBlob } from "./recorder.js";
-import { saveParentClip, getAllParentClips, deleteParentClip, phraseClipId } from "./recordings.js";
+import { saveParentClip, getAllParentClips, deleteParentClip, phraseClipId, questionClipId, answerClipId } from "./recordings.js";
 
 const STAGE_NAMES = ["种子", "发芽", "小苗", "花苞", "开花", "金花"];
 const STAR_EMOJI = { 1: "⭐", 2: "⭐⭐", 3: "⭐⭐⭐" };
@@ -68,6 +68,12 @@ export function renderParentContent(progress, charMap, onChange) {
       <h3>说一说 · 家长录音 🎤</h3>
       <p class="parent-hint">给每个短句录一遍示范：点 🎤 开始，说完点 ⏹ 停止。录好的句子才会出现在说一说里，没录的会自动跳过。录音只存在这台平板上。</p>
       <div id="phrase-recorder" class="parent-phrase-recorder">正在读取…</div>
+    </section>
+
+    <section class="parent-section">
+      <h3>你来回答 · 家长录音 💬</h3>
+      <p class="parent-hint">每个问题录两段：先录"问"（你平时问她的语气），再录"答"（用她自己的真实情况示范一个回答，比如"我叫米亚"）。说说话里会先放问题，等她自己回答，然后才放示范，最后放她自己的声音。只录了"问"也可以用，那就只有问和她的回答。录音只存在这台平板上。</p>
+      <div id="question-recorder" class="parent-phrase-recorder">正在读取…</div>
     </section>
 
     <section class="parent-section">
@@ -151,7 +157,7 @@ export function renderParentContent(progress, charMap, onChange) {
 
   fillSettingsFields(progress);
   renderFocusStatus(progress, charMap);
-  renderPhraseRecorder();
+  rerenderClipRecorders();
   renderProgressTable(progress, charMap);
   renderRestingList(progress, charMap, onChange);
   renderReorderList(progress, charMap);
@@ -269,9 +275,122 @@ async function renderFocusStatus(progress, charMap) {
   `;
 }
 
-// ---------- 家长录音 (phrase model recordings) ----------
+// ---------- 家长录音 (phrase and question recordings) ----------
+//
+// Two lists share one recorder: 说一说 phrase models, and 你来回答 questions
+// (each with a question take and a model-answer take). Both are grouped by
+// lesson into collapsible sections, newest lesson first.
 
-let recordingPhraseId = null; // the phrase currently being recorded, if any
+// The clip currently being recorded, if any. Shared by both lists: there is
+// one mic, so while anything is recording every other 🎤 is disabled, and
+// both lists are redrawn when a recording starts or ends.
+let recordingClipId = null;
+// Which lesson sections are expanded, per list. Kept across re-renders
+// (every record or delete redraws the list) so the section you're working
+// through doesn't snap shut after each line. A list that's absent here
+// hasn't been drawn yet: its newest lesson starts open.
+const openRecorderLessons = {};
+
+function rerenderClipRecorders() {
+  renderPhraseRecorder();
+  renderQuestionRecorder();
+}
+
+// Groups consecutive items by their "lesson" label, keeping file order.
+function byLesson(items, fallbackName) {
+  const lessons = [];
+  for (const item of items) {
+    const name = item.lesson || fallbackName;
+    let lesson = lessons[lessons.length - 1];
+    if (!lesson || lesson.name !== name) {
+      lesson = { name, items: [] };
+      lessons.push(lesson);
+    }
+    lesson.items.push(item);
+  }
+  return lessons;
+}
+
+// Draws one recorder list. `lessons` is [{ name, blocks: [[row, …], …] }];
+// a row is { id, text, label?, saveText }: `id` is the parentClips key, `text`
+// what's shown, `label` an optional tag in front (问 / 答), and `saveText`
+// what's stored with the clip. A row id that appears twice (a phrase shared
+// by two rhymes) is one recording and is counted once.
+function drawClipRecorder(container, listKey, lessons, clips, totalNoun) {
+  const countRecorded = (rows) => {
+    const ids = [...new Set(rows.map((row) => row.id))];
+    return { done: ids.filter((id) => clips.has(id)).length, total: ids.length };
+  };
+  const allRows = lessons.flatMap((lesson) => lesson.blocks.flat());
+  const rowsById = new Map(allRows.map((row) => [row.id, row]));
+  const overall = countRecorded(allRows);
+  if (!openRecorderLessons[listKey]) openRecorderLessons[listKey] = new Set([lessons[0].name]);
+  const open = openRecorderLessons[listKey];
+
+  const rowHtml = (row) => {
+    const has = clips.has(row.id);
+    const busy = recordingClipId === row.id;
+    const id = encodeURIComponent(row.id);
+    return `
+      <div class="phrase-row">
+        <span class="phrase-status">${has ? "✅" : "⚪"}</span>
+        ${row.label ? `<span class="phrase-label">${row.label}</span>` : ""}
+        <span class="phrase-text">${row.text}</span>
+        <button type="button" class="icon-button phrase-btn" data-act="rec" data-id="${id}"
+          ${recordingClipId && !busy ? "disabled" : ""}>${busy ? "⏹ 停止" : "🎤"}</button>
+        <button type="button" class="icon-button phrase-btn" data-act="play" data-id="${id}" ${has ? "" : "disabled"}>▶️</button>
+        <button type="button" class="icon-button phrase-btn" data-act="del" data-id="${id}" ${has ? "" : "disabled"}>🗑️</button>
+      </div>
+    `;
+  };
+
+  container.innerHTML = `
+    <p class="parent-hint">已录 ${overall.done} / ${overall.total} ${totalNoun}</p>
+    ${lessons
+      .map((lesson) => {
+        const count = countRecorded(lesson.blocks.flat());
+        return `
+          <details class="phrase-lesson" data-lesson="${lesson.name}" ${open.has(lesson.name) ? "open" : ""}>
+            <summary class="phrase-lesson-title">${lesson.name}　<span class="phrase-lesson-count">${count.done} / ${count.total}</span></summary>
+            ${lesson.blocks.map((rows) => `<div class="phrase-group">${rows.map(rowHtml).join("")}</div>`).join("")}
+          </details>
+        `;
+      })
+      .join("")}
+  `;
+
+  container.querySelectorAll(".phrase-lesson").forEach((section) => {
+    section.addEventListener("toggle", () => {
+      if (section.open) open.add(section.dataset.lesson);
+      else open.delete(section.dataset.lesson);
+    });
+  });
+
+  container.querySelectorAll(".phrase-btn").forEach((btn) => {
+    const row = rowsById.get(decodeURIComponent(btn.dataset.id));
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.act === "rec") {
+        if (recordingClipId === row.id) {
+          finishParentClip(); // the pending recordParentClip below resolves
+          return;
+        }
+        recordingClipId = row.id;
+        rerenderClipRecorders();
+        const blob = await recordParentClip();
+        recordingClipId = null;
+        if (blob && blob.size > 0) await saveParentClip({ id: row.id, blob, text: row.saveText, createdAt: Date.now() });
+        rerenderClipRecorders();
+      } else if (btn.dataset.act === "play") {
+        const clip = clips.get(row.id);
+        if (clip) playBlob(clip.blob).catch(() => {});
+      } else if (btn.dataset.act === "del") {
+        if (!confirm(`删除「${row.saveText}」的录音？`)) return;
+        await deleteParentClip(row.id);
+        rerenderClipRecorders();
+      }
+    });
+  });
+}
 
 async function renderPhraseRecorder() {
   const container = document.getElementById("phrase-recorder");
@@ -282,65 +401,34 @@ async function renderPhraseRecorder() {
     return;
   }
   const clips = new Map((await getAllParentClips()).map((clip) => [clip.id, clip]));
-  // A line shared by two rhymes (一二三) is one recording, counted once.
-  const uniqueLines = [...new Set(groups.flatMap((g) => g.lines || []))];
-  const recordedCount = uniqueLines.filter((t) => clips.has(phraseClipId(t))).length;
-  const totalCount = uniqueLines.length;
+  const lessons = byLesson(groups, "短句").map((lesson) => ({
+    name: lesson.name,
+    blocks: lesson.items.map((group) =>
+      (group.lines || []).map((text) => ({ id: phraseClipId(text), text, saveText: text }))
+    ),
+  }));
+  drawClipRecorder(container, "phrases", lessons, clips, "句（同一句只要录一次）");
+}
 
-  container.innerHTML = `
-    <p class="parent-hint">已录 ${recordedCount} / ${totalCount} 句</p>
-    ${groups
-      .map(
-        (group, gi) => `
-          <div class="phrase-group">
-            ${(group.lines || [])
-              .map((text, li) => {
-                const id = phraseClipId(text);
-                const has = clips.has(id);
-                const busy = recordingPhraseId === id;
-                return `
-                  <div class="phrase-row">
-                    <span class="phrase-status">${has ? "✅" : "⚪"}</span>
-                    <span class="phrase-text">${text}</span>
-                    <button type="button" class="icon-button phrase-btn" data-act="rec" data-g="${gi}" data-l="${li}"
-                      ${recordingPhraseId && !busy ? "disabled" : ""}>${busy ? "⏹ 停止" : "🎤"}</button>
-                    <button type="button" class="icon-button phrase-btn" data-act="play" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>▶️</button>
-                    <button type="button" class="icon-button phrase-btn" data-act="del" data-g="${gi}" data-l="${li}" ${has ? "" : "disabled"}>🗑️</button>
-                  </div>
-                `;
-              })
-              .join("")}
-          </div>
-        `
-      )
-      .join("")}
-  `;
-
-  container.querySelectorAll(".phrase-btn").forEach((btn) => {
-    const text = groups[Number(btn.dataset.g)].lines[Number(btn.dataset.l)];
-    const id = phraseClipId(text);
-    btn.addEventListener("click", async () => {
-      if (btn.dataset.act === "rec") {
-        if (recordingPhraseId === id) {
-          finishParentClip(); // the pending recordParentClip below resolves
-          return;
-        }
-        recordingPhraseId = id;
-        renderPhraseRecorder();
-        const blob = await recordParentClip();
-        recordingPhraseId = null;
-        if (blob && blob.size > 0) await saveParentClip({ id, blob, text, createdAt: Date.now() });
-        renderPhraseRecorder();
-      } else if (btn.dataset.act === "play") {
-        const clip = clips.get(id);
-        if (clip) playBlob(clip.blob).catch(() => {});
-      } else if (btn.dataset.act === "del") {
-        if (!confirm(`删除「${text}」的录音？`)) return;
-        await deleteParentClip(id);
-        renderPhraseRecorder();
-      }
-    });
-  });
+// Each question is two takes: the question as you'd ask it, and how she
+// might answer it, in her own words (我叫…, 我…岁).
+async function renderQuestionRecorder() {
+  const container = document.getElementById("question-recorder");
+  if (!container) return;
+  const questions = (await loadFocus()).questions || [];
+  if (questions.length === 0) {
+    container.innerHTML = `<p class="empty-state-message">还没有问题。</p>`;
+    return;
+  }
+  const clips = new Map((await getAllParentClips()).map((clip) => [clip.id, clip]));
+  const lessons = byLesson(questions, "问题").map((lesson) => ({
+    name: lesson.name,
+    blocks: lesson.items.map(({ q }) => [
+      { id: questionClipId(q), label: "问", text: q, saveText: q },
+      { id: answerClipId(q), label: "答", text: "她可以怎么回答（示范）", saveText: `${q}（示范回答）` },
+    ]),
+  }));
+  drawClipRecorder(container, "questions", lessons, clips, "段");
 }
 
 // ---------- learning-order reorder tool ----------

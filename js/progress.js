@@ -140,7 +140,9 @@ function migrate(progress) {
   // chars} } for the 重点字 daily writing (focus.js), and speaking
   // .recentPhraseGroups. focus.js creates the object on first use and app.js
   // re-derives `active` from data/focus.json on every start, so nothing
-  // needs filling in here.
+  // needs filling in here. speaking.recentQuestions (你来回答 rotation) was
+  // added later, additively, the same way: a missing list just means no
+  // question has been practised yet.
 
   // Backfill streakCalendar for all days from startDate to today.
   if (!isRecord(progress.streakCalendar)) progress.streakCalendar = {};

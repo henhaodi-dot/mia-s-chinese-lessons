@@ -142,9 +142,23 @@ export async function countRecordings() {
 // re-record must always replace the old take (her store keeps whichever
 // take is louder). Keyed by phraseClipId(text). Like her recordings, they
 // never leave this device and aren't part of the progress export.
+//
+// The 你来回答 questions (focus.json "questions") live here too: per question,
+// the parent's recording of the question itself and of a model answer in
+// her own words. The answers are personal (her age, birthday), which is why
+// they are only ever recorded on the tablet and never written into the
+// public repo.
 
 export function phraseClipId(text) {
   return `phrase_${text}`;
+}
+
+export function questionClipId(question) {
+  return `qa_q_${question}`;
+}
+
+export function answerClipId(question) {
+  return `qa_a_${question}`;
 }
 
 // clip: { id, blob, text, createdAt }

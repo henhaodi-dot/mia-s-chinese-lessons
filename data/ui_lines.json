@@ -442,5 +442,21 @@
   "restReintro": {
     "text": "这个字休息好了，还记得它吗？我们再看一次。",
     "pinyin": "Zhège zì xiūxi hǎo le, hái jìde tā ma? Wǒmen zài kàn yí cì."
+  },
+  "qaIntro": {
+    "text": "听一听问题，你来回答！",
+    "pinyin": "Tīng yi tīng wèntí, nǐ lái huídá!"
+  },
+  "qaYourTurn": {
+    "text": "你来说！",
+    "pinyin": "Nǐ lái shuō!"
+  },
+  "qaModel": {
+    "text": "也可以这样说：",
+    "pinyin": "Yě kěyǐ zhèyàng shuō:"
+  },
+  "qaTryToo": {
+    "text": "你也来说一说！",
+    "pinyin": "Nǐ yě lái shuō yi shuō!"
   }
 }
